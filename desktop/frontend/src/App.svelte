@@ -16,6 +16,7 @@
   import CloneScript from "./CloneScript.svelte";
   import MarkdownPreview from "./MarkdownPreview.svelte";
   import AttentionToast from "./AttentionToast.svelte";
+  import MailStatus from "./MailStatus.svelte";
   import QuickSwitcher from "./QuickSwitcher.svelte";
   import BoardView from "./BoardView.svelte";
   import {
@@ -1128,6 +1129,7 @@
       <div class="min-w-0 flex-1">
         <div class="truncate text-sm font-semibold">aglink</div>
       </div>
+      <MailStatus />
       {#if backendBadgeText()}
         <span class="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-white/10 px-2 py-1 text-[11px] font-semibold capitalize text-slate-100" title="현재 연결된 백엔드">
           <span class={`h-1.5 w-1.5 rounded-full ${backendBadgeText() === "codex" ? "bg-emerald-400" : "bg-orange-300"}`}></span>

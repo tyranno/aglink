@@ -3376,7 +3376,24 @@ function playWavPage(b64, gen) {
 function synthesize(sentence) {
   const early = prefetched.get(sentence);
   prefetched.delete(sentence);
-  return early ?? VoiceService.Synthesize(speakNumbers(sentence), voice.ttsVoice, voice.ttsSpeed);
+  return early ?? synthesizeRetry(sentence);
+}
+
+// synthesizeRetry: a stuck server is replaced in the background and fails the
+// request that found it (a restart takes ~11 s). Waiting for it keeps the
+// chosen voice and speed; the Windows voice is the last resort.
+async function synthesizeRetry(sentence) {
+  const text = speakNumbers(sentence);
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await VoiceService.Synthesize(text, voice.ttsVoice, voice.ttsSpeed);
+    } catch (err) {
+      const restarting = /다시 켜는 중|응답하지/.test(String(err?.message || err));
+      if (!restarting || attempt >= 4) throw err;
+      vlog(`Supertonic restarting, waiting to retry (${attempt + 1})`);
+      await new Promise((r) => setTimeout(r, 4000));
+    }
+  }
 }
 
 // prefetchSpeech makes a reply's first sentence as soon as its text arrives:
@@ -3386,7 +3403,7 @@ function prefetchSpeech(md) {
   if (ttsReady !== true) return;
   const first = splitSentences(speechText(md))[0];
   if (!first || prefetched.has(first)) return;
-  const p = VoiceService.Synthesize(speakNumbers(first), voice.ttsVoice, voice.ttsSpeed);
+  const p = synthesizeRetry(first);
   p.catch(() => {});
   prefetched.set(first, p);
   if (prefetched.size > 3) prefetched.delete(prefetched.keys().next().value);

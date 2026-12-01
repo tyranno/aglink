@@ -47,9 +47,11 @@ type ttsServer struct {
 	out *bufio.Scanner
 }
 
-// ttsTimeout: a sentence takes well under 3 s; a server this slow is stuck and
-// is replaced.
-const ttsTimeout = 12 * time.Second
+// ttsTimeout: a sentence takes well under 3 s, but 7-11 s was seen on a healthy
+// server while the VAD and speech recognition ran alongside; killing it then
+// only made later sentences fall back to the Windows voice. Past this it is
+// stuck and is replaced.
+const ttsTimeout = 25 * time.Second
 
 // ttsRetryAfter: after a failed start the Windows voice is used for a while
 // instead of trying again on every reply.

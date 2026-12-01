@@ -1,5 +1,6 @@
 <script>
   import { renderMarkdown } from "./markdown.js";
+  import { ControlService } from "../bindings/github.com/tyranno/aglink-desktop";
 
   let {
     open = false,
@@ -12,6 +13,29 @@
   } = $props();
 
   let body = $state(null);
+
+  // Panel width, dragged from the left edge and remembered across launches.
+  const WIDTH_KEY = "aglink.previewWidth";
+  const MIN_WIDTH = 320;
+  function clampWidth(w) {
+    return Math.max(MIN_WIDTH, Math.min(w, Math.floor(window.innerWidth * 0.95)));
+  }
+  let width = $state(clampWidth(Number(localStorage.getItem(WIDTH_KEY)) || 560));
+  let dragging = $state(false);
+
+  function startResize(e) {
+    e.preventDefault();
+    dragging = true;
+    const move = (ev) => { width = clampWidth(window.innerWidth - ev.clientX); };
+    const up = () => {
+      dragging = false;
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+      localStorage.setItem(WIDTH_KEY, String(width));
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+  }
 
   // Re-render the content into a DOM node whenever the shown file changes. Only
   // ever uses renderMarkdown (textContent-only) or a textContent <pre>, so a
@@ -39,11 +63,29 @@
   <!-- svelte-ignore a11y_click_events_have_key_events a11y_no_static_element_interactions -->
   <div class="fixed inset-0 z-40 bg-black/25" onclick={onClose}></div>
   <aside
-    class="fixed right-0 top-0 bottom-0 z-50 flex w-[min(560px,92vw)] flex-col border-l border-slate-200 bg-white text-slate-900 shadow-2xl dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+    class="fixed right-0 top-0 bottom-0 z-50 flex max-w-[95vw] flex-col border-l border-slate-200 bg-white text-slate-900 shadow-2xl dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+    class:select-none={dragging}
+    style="width: {width}px"
   >
+    <!-- svelte-ignore a11y_no_static_element_interactions -->
+    <div
+      class="absolute -left-1 top-0 bottom-0 z-10 w-2 cursor-col-resize hover:bg-sky-400/40"
+      class:bg-sky-400={dragging}
+      onpointerdown={startResize}
+      ondblclick={() => { width = clampWidth(560); localStorage.setItem(WIDTH_KEY, "560"); }}
+      title="드래그해서 폭 조절 (더블클릭: 기본 폭)"
+    ></div>
     <header class="flex flex-shrink-0 items-center gap-2 border-b border-slate-200 px-3 py-2 dark:border-slate-700">
       <span class="text-xs font-semibold uppercase tracking-wide text-slate-400 dark:text-slate-500">미리보기</span>
       <span class="min-w-0 flex-1 truncate text-sm font-semibold" title={path || name}>{name || "미리보기"}</span>
+      {#if path}
+        <button
+          class="rounded-md px-2 py-1 text-sm text-slate-500 hover:bg-slate-100 hover:text-slate-800 dark:text-slate-400 dark:hover:bg-slate-700 dark:hover:text-slate-100"
+          onclick={() => ControlService.RevealInFolder(path).catch(() => {})}
+          title="탐색기에서 파일 위치 열기"
+          aria-label="폴더 열기"
+        >📂</button>
+      {/if}
       <button
         class="rounded-md px-2 py-1 text-sm text-slate-500 hover:bg-slate-100 hover:text-slate-800 dark:text-slate-400 dark:hover:bg-slate-700 dark:hover:text-slate-100"
         onclick={onClose}

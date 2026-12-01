@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"unicode/utf8"
@@ -49,6 +50,24 @@ func (c *ControlService) PreviewFile(path, baseDir string) (string, error) {
 		return previewResult(p, "", "텍스트 파일이 아니라 미리볼 수 없습니다"), nil
 	}
 	return previewResult(p, string(data), ""), nil
+}
+
+// RevealInFolder opens Explorer with the previewed file selected. If the file is
+// gone it falls back to opening its parent folder, and fails only when that
+// does not exist either.
+func (c *ControlService) RevealInFolder(path string) error {
+	p := filepath.Clean(strings.Trim(strings.TrimSpace(path), "`\"' "))
+	if p == "" || p == "." {
+		return fmt.Errorf("경로가 비어 있습니다")
+	}
+	if _, err := os.Stat(p); err == nil {
+		return exec.Command("explorer.exe", "/select,"+p).Start()
+	}
+	dir := filepath.Dir(p)
+	if info, err := os.Stat(dir); err != nil || !info.IsDir() {
+		return fmt.Errorf("폴더를 찾을 수 없습니다: %s", dir)
+	}
+	return exec.Command("explorer.exe", dir).Start()
 }
 
 func previewResult(path, content, errMsg string) string {

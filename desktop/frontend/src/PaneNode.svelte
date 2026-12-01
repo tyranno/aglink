@@ -576,10 +576,26 @@
   const LONG_LINES = 40;
   let expanded = $state(new Set());
 
+  // Every keystroke re-runs the message list (p is replaced), so per-message
+  // work is cached by object identity — messages are immutable once pushed.
+  const longCache = new WeakMap();
   function isLong(message) {
     if (message.role === "user" || message.role === "narration") return false;
-    const text = message.text || "";
-    return text.length > LONG_CHARS || text.split("\n").length > LONG_LINES;
+    let v = longCache.get(message);
+    if (v === undefined) {
+      const text = message.text || "";
+      v = text.length > LONG_CHARS || text.split("\n").length > LONG_LINES;
+      longCache.set(message, v);
+    }
+    return v;
+  }
+
+  const msgIds = new WeakMap();
+  let msgIdSeq = 0;
+  function msgKey(message, index) {
+    let id = msgIds.get(message);
+    if (id === undefined) msgIds.set(message, (id = ++msgIdSeq));
+    return `${index}-${id}`;
   }
 
   function foldKey(message, index) {
@@ -1135,7 +1151,7 @@
               </div>
             {/if}
 
-            {#each messagesForPane(p.target) as message, mIndex (`${mIndex}-${message.role}-${message.text}-${message.image}`)}
+            {#each messagesForPane(p.target) as message, mIndex (msgKey(message, mIndex))}
               {@const hits = messageSearchHits}
               {@const isHit = messageSearchHitsSet.has(mIndex)}
               {@const isCurrentHit = isHit && hits[searchCursor] === mIndex}

@@ -86,6 +86,7 @@ func main() {
 	})
 
 	go cleanupStagedAttachments()
+	startMailWatcher()
 
 	loadWindowState()
 	if startInTray(os.Args[1:]) {

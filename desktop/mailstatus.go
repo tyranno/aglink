@@ -1,23 +1,9 @@
 package main
 
 import (
-	"context"
 	"encoding/json"
 	"os"
-	"os/exec"
-	"path/filepath"
-	"strconv"
-	"strings"
-	"sync"
-	"time"
 )
-
-// mailTaskName is the Task Scheduler entry that runs ecount-notify -toast.
-const mailTaskName = "aglink mail toast"
-
-// mailTaskQuery prints "<last run unix seconds> <last result>" for the task,
-// or "none" when it is not registered.
-const mailTaskQuery = `$ErrorActionPreference='Stop'; try { $i = Get-ScheduledTaskInfo -TaskName '` + mailTaskName + `'; "{0} {1}" -f ([DateTimeOffset]$i.LastRunTime).ToUnixTimeSeconds(), $i.LastTaskResult } catch { 'none' }`
 
 type mailRecent struct {
 	UID     int64  `json:"uid"`
@@ -26,72 +12,60 @@ type mailRecent struct {
 	At      string `json:"at"`
 }
 
-// mailStatusReply is what the header badge shows. The checker only rewrites its
-// status file when something changes, so "is it still running" comes from Task
-// Scheduler's last run time rather than from the file.
+// mailStatusReply is what the header badge shows. Since the checker runs inside
+// this app, lastRun is the time of its own last attempt.
 type mailStatusReply struct {
-	Registered bool         `json:"registered"`
-	LastRun    int64        `json:"lastRun"`    // unix seconds, 0 = never
+	Registered bool         `json:"registered"` // credentials file present
+	LastRun    int64        `json:"lastRun"`    // unix seconds, 0 = not yet
 	LastResult int64        `json:"lastResult"` // 0 = success
 	OK         bool         `json:"ok"`
 	Error      string       `json:"error,omitempty"`
 	Recent     []mailRecent `json:"recent"`
+	// Set only by CheckMailNow: mails that run found, and why it failed.
+	NewMail    int    `json:"newMail,omitempty"`
+	CheckError string `json:"checkError,omitempty"`
 }
 
-var (
-	mailStatusMu     sync.Mutex
-	mailStatusCached mailStatusReply
-	mailStatusAt     time.Time
-)
-
-// GetMailStatus reports whether the IMAP new-mail checker is running and the
-// last few mails it saw, as a JSON string. Cached for a minute so a re-render
-// does not spawn PowerShell again.
-func (c *ControlService) GetMailStatus() (string, error) {
-	mailStatusMu.Lock()
-	defer mailStatusMu.Unlock()
-	if time.Since(mailStatusAt) > time.Minute {
-		mailStatusCached = readMailStatus()
-		mailStatusAt = time.Now()
+func currentMailStatus() mailStatusReply {
+	r := mailStatusReply{Recent: []mailRecent{}}
+	if p, err := mailFiles(); err == nil {
+		_, err := os.Stat(p.netrc)
+		r.Registered = err == nil
 	}
-	b, err := json.Marshal(mailStatusCached)
+	mailStateMu.Lock()
+	defer mailStateMu.Unlock()
+	loadMailStateLocked()
+	r.OK, r.Error = mailState.ok, mailState.err
+	if !mailState.lastRun.IsZero() {
+		r.LastRun = mailState.lastRun.Unix()
+		if !mailState.ok {
+			r.LastResult = 1
+		}
+	} else {
+		r.OK = true // nothing has failed yet
+	}
+	r.Recent = append(r.Recent, mailState.recent...)
+	return r
+}
+
+// GetMailStatus reports whether the built-in IMAP new-mail checker is running
+// and the last few mails it saw, as a JSON string.
+func (c *ControlService) GetMailStatus() (string, error) {
+	b, err := json.Marshal(currentMailStatus())
 	return string(b), err
 }
 
-func readMailStatus() mailStatusReply {
-	r := mailStatusReply{Recent: []mailRecent{}}
-	if dir, err := dataDir(); err == nil {
-		if b, err := os.ReadFile(filepath.Join(dir, "state", "mail_status.json")); err == nil {
-			var f struct {
-				OK     bool         `json:"ok"`
-				Error  string       `json:"error"`
-				Recent []mailRecent `json:"recent"`
-			}
-			if json.Unmarshal(b, &f) == nil {
-				r.OK, r.Error = f.OK, f.Error
-				if f.Recent != nil {
-					r.Recent = f.Recent
-				}
-			}
-		}
-	}
-
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, "powershell.exe", "-NoProfile", "-NonInteractive", "-Command", mailTaskQuery)
-	hideConsole(cmd)
-	out, err := cmd.Output()
+// CheckMailNow checks for new mail right now (the badge click). A new mail
+// raises the usual toast and moves the same watermark the timer uses. Returns
+// the refreshed status as JSON with how many new mails that check found.
+func (c *ControlService) CheckMailNow() (string, error) {
+	res, err := checkMailOnce()
+	r := currentMailStatus()
 	if err != nil {
-		return r
+		r.CheckError = err.Error()
+	} else {
+		r.NewMail = res.Total
 	}
-	fields := strings.Fields(string(out))
-	if len(fields) == 2 {
-		r.Registered = true
-		r.LastRun, _ = strconv.ParseInt(fields[0], 10, 64)
-		r.LastResult, _ = strconv.ParseInt(fields[1], 10, 64)
-		if r.LastRun < 0 { // never run: DateTime min value
-			r.LastRun = 0
-		}
-	}
-	return r
+	b, merr := json.Marshal(r)
+	return string(b), merr
 }

@@ -52,6 +52,7 @@ func webviewUserDataPath() string {
 }
 
 func main() {
+	runMailListCLI(os.Args[1:]) // --mail-list: briefing read, exits without the UI
 	// Best-effort: without a log file this GUI-subsystem binary has nowhere to
 	// report, but that is no reason to refuse to start.
 	var wailsLogger *slog.Logger

@@ -171,12 +171,8 @@ func checkMailOnce() (res mailCheckResult, err error) {
 
 	writeMailWatermark(p.watermark, uint32(maxUID))
 	if len(res.Shown) > 0 {
-		title := fmt.Sprintf("📧 새 메일 %d건", res.Total)
-		body := res.Shown[0].From + "\n" + res.Shown[0].Subject
-		if res.Total > 1 {
-			body += fmt.Sprintf("\n(외 %d건)", res.Total-1)
-		}
-		if terr := showMailToast(title, body); terr != nil {
+		title, lines := mailToastText(res.Total, res.Shown)
+		if terr := showMailToast(title, lines...); terr != nil {
 			fmt.Fprintln(os.Stderr, "mail toast:", terr)
 		}
 	}

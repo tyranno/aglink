@@ -17,10 +17,14 @@ func mailXMLEsc(s string) string {
 
 // showMailToast raises a Windows toast through PowerShell's WinRT bridge;
 // clicking it launches Outlook (protocol activation with a file URI).
-func showMailToast(title, body string) error {
+func showMailToast(title string, lines ...string) error {
 	uri := "file:///" + strings.ReplaceAll(strings.ReplaceAll(mailOutlookExe, `\`, "/"), " ", "%20")
-	xml := fmt.Sprintf(`<toast activationType="protocol" launch="%s"><visual><binding template="ToastGeneric"><text>%s</text><text>%s</text></binding></visual></toast>`,
-		mailXMLEsc(uri), mailXMLEsc(title), mailXMLEsc(body))
+	var texts strings.Builder
+	for _, l := range lines { // ToastGeneric shows the title plus two body lines
+		texts.WriteString("<text>" + mailXMLEsc(l) + "</text>")
+	}
+	xml := fmt.Sprintf(`<toast activationType="protocol" launch="%s"><visual><binding template="ToastGeneric"><text>%s</text>%s</binding></visual></toast>`,
+		mailXMLEsc(uri), mailXMLEsc(title), texts.String())
 	ps := fmt.Sprintf(`$ErrorActionPreference='Stop'
 [void][Windows.UI.Notifications.ToastNotificationManager,Windows.UI.Notifications,ContentType=WindowsRuntime]
 [void][Windows.Data.Xml.Dom.XmlDocument,Windows.Data.Xml.Dom.XmlDocument,ContentType=WindowsRuntime]

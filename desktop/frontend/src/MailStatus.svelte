@@ -83,6 +83,14 @@
     return new Date(unix * 1000).toLocaleTimeString("ko-KR", { hour: "2-digit", minute: "2-digit" });
   }
 
+  // 메일 수신 시각: 오늘이 아니면 날짜(월/일)를 앞에 붙인다.
+  function stamp(unix) {
+    const d = new Date(unix * 1000);
+    const t = clock(unix);
+    if (d.toDateString() === new Date().toDateString()) return t;
+    return `${d.getMonth() + 1}/${d.getDate()} ${t}`;
+  }
+
   let title = $derived.by(() => {
     if (!status) return "메일 확인 상태를 읽지 못했습니다";
     if (!status.registered) return "메일 확인이 등록되어 있지 않습니다 (작업 스케줄러 'aglink mail toast')";
@@ -91,7 +99,7 @@
       level === "stale" ? " · 15분 넘게 확인이 멈췄습니다" :
       level === "error" ? ` · 오류: ${status.error || "코드 " + status.lastResult}` : "";
     const recent = (status.recent || [])
-      .map((m) => `• ${clock(Date.parse(m.at) / 1000)} ${m.from} — ${m.subject}`)
+      .map((m) => `• ${stamp(Date.parse(m.at) / 1000)} ${m.from} — ${m.subject}`)
       .join("\n");
     if (status.checkError) return "확인 실패: " + status.checkError;
     return "클릭하면 지금 확인합니다\n" + head + state + (recent ? "\n\n최근 새 메일\n" + recent : "\n\n최근 새 메일 없음");
@@ -123,7 +131,7 @@
         {#each list as m (m.uid)}
           <button type="button" class="block w-full cursor-pointer rounded px-2 py-1.5 text-left hover:bg-white/10" onclick={openOutlook}>
             <div class="flex items-baseline justify-between gap-2 text-[11px] text-slate-400">
-              <span class="truncate" class:font-semibold={!m.seen}>{m.from}</span><span class="shrink-0">{clock(Date.parse(m.at) / 1000)}</span>
+              <span class="truncate" class:font-semibold={!m.seen}>{m.from}</span><span class="shrink-0">{stamp(Date.parse(m.at) / 1000)}</span>
             </div>
             <div class="truncate text-xs text-slate-100" class:font-semibold={!m.seen}>{m.subject}</div>
           </button>

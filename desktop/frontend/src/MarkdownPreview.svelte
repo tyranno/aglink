@@ -13,6 +13,7 @@
   } = $props();
 
   let body = $state(null);
+  const isHtml = $derived(/\.(html?|xhtml)$/i.test(path || name));
 
   // Panel width, dragged from the left edge and remembered across launches.
   const WIDTH_KEY = "aglink.previewWidth";
@@ -41,7 +42,7 @@
   // ever uses renderMarkdown (textContent-only) or a textContent <pre>, so a
   // file that contains HTML/script can never inject into the page.
   $effect(() => {
-    if (!body) return;
+    if (!body || isHtml) return;
     void open;
     void content;
     void isMarkdown;
@@ -95,6 +96,10 @@
     </header>
     {#if error}
       <div class="px-4 py-4 text-sm text-rose-600 dark:text-rose-300">{error}</div>
+    {:else if isHtml}
+      <!-- Rendered in a fully sandboxed frame (no scripts, no same-origin), so the
+           file shows as a page but cannot run code or reach the app. -->
+      <iframe class="min-h-0 w-full flex-1 border-0 bg-white" sandbox="" srcdoc={content} title={name || "미리보기"}></iframe>
     {:else}
       <div class="markdown-body flex-1 overflow-auto px-4 py-3 text-[13px] leading-5" bind:this={body}></div>
     {/if}

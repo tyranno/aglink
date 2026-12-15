@@ -15,9 +15,17 @@ func mailXMLEsc(s string) string {
 	return strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;", `"`, "&quot;", "'", "&apos;").Replace(s)
 }
 
-// showMailToast raises a Windows toast through PowerShell's WinRT bridge;
-// clicking it launches Outlook (protocol activation with a file URI).
+// showMailToast shows the app's own popup (always visible), else a Windows toast.
 func showMailToast(title string, lines ...string) error {
+	if showMailPopup(title, lines) {
+		return nil
+	}
+	return showWindowsMailToast(title, lines...)
+}
+
+// showWindowsMailToast raises a Windows toast through PowerShell's WinRT
+// bridge; clicking it launches Outlook (protocol activation with a file URI).
+func showWindowsMailToast(title string, lines ...string) error {
 	uri := "file:///" + strings.ReplaceAll(strings.ReplaceAll(mailOutlookExe, `\`, "/"), " ", "%20")
 	var texts strings.Builder
 	for _, l := range lines { // ToastGeneric shows the title plus two body lines

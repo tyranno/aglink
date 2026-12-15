@@ -104,6 +104,7 @@ func main() {
 	win.OnWindowEvent(events.Common.WindowClosing, saveGeo)
 	setupFileDrop(app, win)
 	setupIndicator(app)
+	setupMailPopup(app)
 	setupVSCodeVoice(app)
 	setupTray(app, win)
 	setupQuickAsk(app, win)

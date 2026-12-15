@@ -33,9 +33,12 @@ func main() {
 			log.Fatal(err)
 		}
 	case "serve":
+		defer serveLog()()
 		if err := RunScreenRemote(parseAddr(args[1:]), hasFlag(args[1:], "--require-token")); err != nil {
-			log.Fatal(err)
+			log.Printf("serve: exited with error: %v", err)
+			os.Exit(1)
 		}
+		log.Printf("serve: returned without error")
 	case "cmd":
 		runCmd(args[1:])
 	case "features":

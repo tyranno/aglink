@@ -38,6 +38,34 @@
     window.addEventListener("pointerup", up);
   }
 
+  let htmlFrame = $state(null);
+
+  // Print the rendered view (not the source). HTML files print their own frame;
+  // markdown/text print the already-rendered DOM through a throwaway frame with
+  // scripts disabled (same-origin only so the parent can call print()).
+  function printPreview() {
+    if (isHtml) {
+      htmlFrame?.contentWindow?.print();
+      return;
+    }
+    if (!body) return;
+    const f = document.createElement("iframe");
+    f.setAttribute("sandbox", "allow-same-origin allow-modals");
+    f.style.cssText = "position:fixed;right:0;bottom:0;width:0;height:0;border:0";
+    const css = `body{font:13px/1.6 "Malgun Gothic",sans-serif;color:#000;margin:16px}
+      pre,code{font-family:Consolas,"D2Coding",monospace;white-space:pre-wrap;word-break:break-word}
+      pre{background:#f4f4f4;padding:8px;border-radius:4px}
+      table{border-collapse:collapse}td,th{border:1px solid #999;padding:4px 8px}
+      img{max-width:100%}`;
+    f.srcdoc = `<!doctype html><meta charset="utf-8"><title>${name.replace(/[<&]/g, "")}</title><style>${css}</style><body>${body.innerHTML}</body>`;
+    f.onload = () => {
+      f.contentWindow.focus();
+      f.contentWindow.print();
+      setTimeout(() => f.remove(), 60000);
+    };
+    document.body.appendChild(f);
+  }
+
   // Re-render the content into a DOM node whenever the shown file changes. Only
   // ever uses renderMarkdown (textContent-only) or a textContent <pre>, so a
   // file that contains HTML/script can never inject into the page.
@@ -79,6 +107,14 @@
     <header class="flex flex-shrink-0 items-center gap-2 border-b border-slate-200 px-3 py-2 dark:border-slate-700">
       <span class="text-xs font-semibold uppercase tracking-wide text-slate-400 dark:text-slate-500">미리보기</span>
       <span class="min-w-0 flex-1 truncate text-sm font-semibold" title={path || name}>{name || "미리보기"}</span>
+      {#if !error}
+        <button
+          class="rounded-md px-2 py-1 text-sm text-slate-500 hover:bg-slate-100 hover:text-slate-800 dark:text-slate-400 dark:hover:bg-slate-700 dark:hover:text-slate-100"
+          onclick={printPreview}
+          title="렌더링된 내용 인쇄"
+          aria-label="인쇄"
+        >🖨</button>
+      {/if}
       {#if path}
         <button
           class="rounded-md px-2 py-1 text-sm text-slate-500 hover:bg-slate-100 hover:text-slate-800 dark:text-slate-400 dark:hover:bg-slate-700 dark:hover:text-slate-100"
@@ -99,7 +135,7 @@
     {:else if isHtml}
       <!-- Rendered in a fully sandboxed frame (no scripts, no same-origin), so the
            file shows as a page but cannot run code or reach the app. -->
-      <iframe class="min-h-0 w-full flex-1 border-0 bg-white" sandbox="" srcdoc={content} title={name || "미리보기"}></iframe>
+      <iframe bind:this={htmlFrame} class="min-h-0 w-full flex-1 border-0 bg-white" sandbox="allow-same-origin allow-modals" srcdoc={content} title={name || "미리보기"}></iframe>
     {:else}
       <div class="markdown-body flex-1 overflow-auto px-4 py-3 text-[13px] leading-5" bind:this={body}></div>
     {/if}

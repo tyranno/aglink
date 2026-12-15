@@ -829,6 +829,9 @@
 {:else}
   {@const p = pane(node.paneId)}
   {@const color = chat.panes.length > 1 ? paneColor(p?.id) : null}
+  {@const paneTarget = p?.target}
+  {@const paneKey = p?.id}
+  {@const hasAttach = (p?.attachments?.length || 0) > 0}
   {#if p}
     <!-- svelte-ignore a11y_click_events_have_key_events -->
     <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
@@ -1151,13 +1154,13 @@
               </div>
             {/if}
 
-            {#each messagesForPane(p.target) as message, mIndex (msgKey(message, mIndex))}
+            {#each messagesForPane(paneTarget) as message, mIndex (msgKey(message, mIndex))}
               {@const hits = messageSearchHits}
               {@const isHit = messageSearchHitsSet.has(mIndex)}
               {@const isCurrentHit = isHit && hits[searchCursor] === mIndex}
               {@const long = isLong(message)}
               {@const folded = long && !expanded.has(foldKey(message, mIndex))}
-              {#if showDaySeparator(messagesForPane(p.target), mIndex)}
+              {#if showDaySeparator(messagesForPane(paneTarget), mIndex)}
                 <div class="my-1 flex items-center gap-3 text-[11px] font-medium text-slate-400 dark:text-slate-500" role="separator">
                   <span class="h-px flex-1 bg-slate-200 dark:bg-slate-700"></span>
                   <span>{dayLabel(message.at)}</span>
@@ -1165,10 +1168,10 @@
                 </div>
               {/if}
               {@const side = msgSide(message)}
-              {@const startsGroup = msgGroupStart(messagesForPane(p.target), mIndex)}
+              {@const startsGroup = msgGroupStart(messagesForPane(paneTarget), mIndex)}
               <div
                 data-msg-index={mIndex}
-                class={`msg-enter msg-group group/msg flex w-full ${side === "user" ? "flex-row-reverse" : "flex-row"} ${side === "system" ? "justify-center" : "items-start gap-2"} ${startsGroup && mIndex > 0 ? "mt-1.5 msg-group-start" : ""} ${chat.flashMessage?.paneId === p.id && chat.flashMessage.index === mIndex ? "msg-flash" : ""}`}
+                class={`msg-enter msg-group group/msg flex w-full ${side === "user" ? "flex-row-reverse" : "flex-row"} ${side === "system" ? "justify-center" : "items-start gap-2"} ${startsGroup && mIndex > 0 ? "mt-1.5 msg-group-start" : ""} ${chat.flashMessage?.paneId === paneKey && chat.flashMessage.index === mIndex ? "msg-flash" : ""}`}
               >
                 {#if side !== "system"}
                   {#if startsGroup && message.role !== "narration"}
@@ -1180,7 +1183,7 @@
                 <div class={`msg-col relative flex min-w-0 max-w-[88%] flex-col ${side === "user" ? "items-end" : side === "system" ? "items-center" : "items-start"}`}>
                   {#if startsGroup && message.role !== "narration" && side !== "system"}
                     <span class={`bubble-tail ${side === "user" ? "bubble-tail-user" : "bubble-tail-ai"}`} aria-hidden="true"></span>
-                    <span class="msg-sender-label">{side === "user" ? "나" : backendModelLabel(paneConversationMeta(p.target).backend) || backendLabel(paneConversationMeta(p.target).backend)}</span>
+                    <span class="msg-sender-label">{side === "user" ? "나" : backendModelLabel(paneConversationMeta(paneTarget).backend) || backendLabel(paneConversationMeta(paneTarget).backend)}</span>
                   {/if}
                   <div class={`${message.role === "narration"
                     ? "relative min-w-0 max-w-full overflow-hidden border-l-2 border-blue-300 dark:border-blue-700 py-0.5 pl-2.5 pr-2 italic text-slate-500 dark:text-slate-400"
@@ -1226,8 +1229,8 @@
                       {#if message.at}
                         <span class="tabular-nums" title={new Date(message.at).toLocaleString("ko-KR")}>{messageTime(message.at)}</span>
                       {/if}
-                      {#if replyDuration(messagesForPane(p.target), mIndex)}
-                        <span class="tabular-nums" title="질문부터 이 답변까지 걸린 시간">· {replyDuration(messagesForPane(p.target), mIndex)}</span>
+                      {#if replyDuration(messagesForPane(paneTarget), mIndex)}
+                        <span class="tabular-nums" title="질문부터 이 답변까지 걸린 시간">· {replyDuration(messagesForPane(paneTarget), mIndex)}</span>
                       {/if}
                       {#if message.role === "user" && message.ack}
                         <span class="text-blue-600/90 dark:text-blue-400/80" title="aglink 가 메시지를 받아 작업을 시작했습니다">✓ 확인함</span>
@@ -1244,12 +1247,12 @@
                             <span class="copy-icon grid">{@render iconCopy()}</span>
                             <span class="check-icon hidden text-emerald-500">{@render iconCheck()}</span>
                           </button>
-                          {#if p.target}
-                            {@const starred = isBookmarked(p.target, message)}
+                          {#if paneTarget}
+                            {@const starred = isBookmarked(paneTarget, message)}
                             <button
                               type="button"
                               class={`msg-action-btn ${starred ? "text-amber-500 dark:text-amber-400" : ""}`}
-                              onclick={(event) => { event.stopPropagation(); showToast(toggleBookmark(p.target, message, mIndex) ? "북마크에 넣었습니다 (Ctrl+Shift+F → 북마크)" : "북마크에서 뺐습니다"); }}
+                              onclick={(event) => { event.stopPropagation(); showToast(toggleBookmark(paneTarget, message, mIndex) ? "북마크에 넣었습니다 (Ctrl+Shift+F → 북마크)" : "북마크에서 뺐습니다"); }}
                               title={starred ? "북마크 지우기" : "북마크 — 나중에 이 메시지로 바로 돌아오기"}
                               aria-label={starred ? "북마크 지우기" : "북마크"}
                               aria-pressed={starred}
@@ -1259,19 +1262,19 @@
                             <button
                               type="button"
                               class="msg-action-btn"
-                              onclick={(event) => { event.stopPropagation(); void editIntoComposer(p.id, message.text); }}
+                              onclick={(event) => { event.stopPropagation(); void editIntoComposer(paneKey, message.text); }}
                               title="입력창에 넣어 고쳐서 다시 보내기"
                               aria-label="고쳐서 다시 보내기"
                             >{@render iconEdit()}</button>
                             <button
                               type="button"
                               class="msg-action-btn disabled:cursor-not-allowed disabled:opacity-40"
-                              disabled={!chat.connected || p.attachments.length > 0}
-                              onclick={(event) => { event.stopPropagation(); void resendFromPane(p.id, message.text); }}
+                              disabled={!chat.connected || hasAttach}
+                              onclick={(event) => { event.stopPropagation(); void resendFromPane(paneKey, message.text); }}
                               title="이 메시지를 그대로 다시 보내기"
                               aria-label="다시 보내기"
                             >{@render iconRetry()}</button>
-                            {#if p.target}
+                            {#if paneTarget}
                               <button
                                 type="button"
                                 class={`msg-action-btn disabled:cursor-not-allowed disabled:opacity-40 ${compareAsk?.index === mIndex ? "msg-action-btn-on" : ""}`}
@@ -1282,13 +1285,13 @@
                                 aria-expanded={compareAsk?.index === mIndex}
                               ><span class="text-[12px] font-bold leading-none" aria-hidden="true">⇄</span></button>
                             {/if}
-                          {:else if message.role === "assistant" && p.target}
-                            {#if promptBefore(messagesForPane(p.target), mIndex)}
+                          {:else if message.role === "assistant" && paneTarget}
+                            {#if promptBefore(messagesForPane(paneTarget), mIndex)}
                               <button
                                 type="button"
                                 class="msg-action-btn disabled:cursor-not-allowed disabled:opacity-40"
-                                disabled={!chat.connected || p.attachments.length > 0 || paneWorking(p.target)}
-                                onclick={(event) => { event.stopPropagation(); void resendFromPane(p.id, promptBefore(messagesForPane(p.target), mIndex)); }}
+                                disabled={!chat.connected || hasAttach || paneWorking(paneTarget)}
+                                onclick={(event) => { event.stopPropagation(); void resendFromPane(paneKey, promptBefore(messagesForPane(paneTarget), mIndex)); }}
                                 title="다시 생성 — 이 답의 질문을 한 번 더 보냅니다"
                                 aria-label="다시 생성"
                               >{@render iconRetry()}</button>
@@ -1296,12 +1299,12 @@
                             <button
                               type="button"
                               class="msg-action-btn"
-                              onclick={(event) => { event.stopPropagation(); noteOpen = true; setConvNote(p.target, message.text, "pinned"); showToast("대화 맨 위에 고정했습니다"); }}
+                              onclick={(event) => { event.stopPropagation(); noteOpen = true; setConvNote(paneTarget, message.text, "pinned"); showToast("대화 맨 위에 고정했습니다"); }}
                               title="이 답을 대화 맨 위에 고정"
                               aria-label="맨 위에 고정"
                             ><span class="text-[11px] leading-none" aria-hidden="true">📌</span></button>
                           {/if}
-                          {#if canForkMessage(message) && p.target}
+                          {#if canForkMessage(message) && paneTarget}
                             <button
                               type="button"
                               class={`msg-action-btn disabled:cursor-not-allowed disabled:opacity-40 ${isForkAsk(mIndex, message) ? "msg-action-btn-on" : ""}`}
@@ -1323,7 +1326,7 @@
                       {#if compareAsk.error}<p class="mt-1 text-rose-700 dark:text-rose-300">보내지 못했습니다: {compareAsk.error}</p>{/if}
                       <div class="mt-2 flex flex-wrap justify-end gap-1.5">
                         <button type="button" class="ui-btn ui-btn-ghost" onclick={(event) => { event.stopPropagation(); compareAsk = null; }}>취소</button>
-                        {#each otherBackends(p.target) as choice (choice.id)}
+                        {#each otherBackends(paneTarget) as choice (choice.id)}
                           <button type="button" class="ui-btn ui-btn-primary" disabled={compareAsk.busy || !chat.connected} onclick={(event) => { event.stopPropagation(); void runCompare(p, message, choice.id); }}>{compareAsk.busy ? "여는 중…" : choice.label}</button>
                         {/each}
                       </div>
@@ -1336,7 +1339,7 @@
                       {#if forkAsk.error}<p class="mt-1 text-rose-700 dark:text-rose-300">갈라내지 못했습니다: {forkAsk.error}</p>{/if}
                       <div class="mt-2 flex justify-end gap-1.5">
                         <button type="button" class="ui-btn ui-btn-ghost" onclick={(event) => { event.stopPropagation(); forkAsk = null; }}>취소</button>
-                        <button type="button" class="ui-btn ui-btn-primary" disabled={forkAsk.busy || !chat.connected} onclick={(event) => { event.stopPropagation(); void runFork(p.id, mIndex); }}>{forkAsk.busy ? "만드는 중…" : "새 대화 만들기"}</button>
+                        <button type="button" class="ui-btn ui-btn-primary" disabled={forkAsk.busy || !chat.connected} onclick={(event) => { event.stopPropagation(); void runFork(paneKey, mIndex); }}>{forkAsk.busy ? "만드는 중…" : "새 대화 만들기"}</button>
                       </div>
                     </div>
                   {/if}

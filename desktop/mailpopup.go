@@ -15,7 +15,7 @@ import (
 // Outlook through "mail:open".
 
 const (
-	mailPopupW, mailPopupH = 400, 150
+	mailPopupW, mailPopupH = 400, 100
 )
 
 var (

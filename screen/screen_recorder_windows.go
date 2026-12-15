@@ -305,7 +305,10 @@ func recordWorkflow(ctx context.Context, maxSeconds int, stopVK uint16, stopName
 	}
 	defer recordingActive.Store(false)
 
-	installUserInputWatcher()
+	// Hold the hooks for the whole recording; they are released (and removed
+	// after the idle timeout) when it ends — see screen_userwatch_windows.go.
+	releaseWatcher := pinUserInputWatcher()
+	defer releaseWatcher()
 	for i := 0; i < 50 && !userWatcherOK.Load(); i++ {
 		time.Sleep(20 * time.Millisecond)
 	}

@@ -37,7 +37,23 @@ import (
 //     automation until they go quiet instead of racing their input.
 //
 // The hook only observes: it always calls CallNextHookEx and never blocks or
-// swallows an event, so real user input is completely unaffected.
+// swallows an event. It is NOT free, though: Windows holds every mouse move
+// and key press system-wide until the hook callback returns, and a Go callback
+// has to re-enter the Go runtime first, so any GC / scheduler pause in this
+// process becomes an input stall in every other program. Found live
+// 2026-12-15 ("CPU는 여유 있는데 창 드래그가 튀고 타이핑이 끊긴다"): with the
+// hook installed injected-key latency spiked to 75-180ms several times per
+// 10s; killing aglink-screen dropped it to <3ms. The hook used to be installed
+// on first use and kept for the life of the (long-lived) process, so one click
+// early in the day taxed all input until the process exited.
+//
+// So the hook is now held only while it is needed: beginSyntheticInput
+// acquires it (and renews it on every control op), and it is removed after
+// userWatchIdleTimeout without a control op. recordWorkflow pins it for the
+// whole recording. Real input that happens while the hook is off is recovered
+// from GetLastInputInfo when the hook is re-acquired (see
+// seedRealInputFromLastInputInfo), so the "user is active right now → yield"
+// and "user is away → skip the lead delay" decisions keep working.
 
 var (
 	modUser32Watch = windows.NewLazySystemDLL("user32.dll")
@@ -45,12 +61,21 @@ var (
 	procSetWindowsHookExW   = modUser32Watch.NewProc("SetWindowsHookExW")
 	procCallNextHookEx      = modUser32Watch.NewProc("CallNextHookEx")
 	procUnhookWindowsHookEx = modUser32Watch.NewProc("UnhookWindowsHookEx")
+	procPostThreadMessageW  = modUser32Watch.NewProc("PostThreadMessageW")
+	procGetLastInputInfoW   = modUser32Watch.NewProc("GetLastInputInfo")
+	procGetTickCountW       = windows.NewLazySystemDLL("kernel32.dll").NewProc("GetTickCount")
 )
 
 const (
 	whMouseLL    = 14
 	whKeyboardLL = 13
+	wmQuitWatch  = 0x0012
 )
+
+// userWatchIdleTimeout is how long the hooks stay installed after the last
+// control op. Long enough to cover the gaps inside one multi-step flow, short
+// enough that the user's own typing between turns is not routed through us.
+var userWatchIdleTimeout = 20 * time.Second
 
 // msllHookStruct mirrors Win32's MSLLHOOKSTRUCT.
 type msllHookStruct struct {
@@ -75,27 +100,149 @@ type kbdllHookStruct struct {
 // user action, not one of our own SendInput calls.
 var lastRealUserInputNano atomic.Int64
 
-// userWatcherOK reports whether the low-level hooks installed successfully.
+// userWatcherOK reports whether the low-level hooks are installed right now.
 // The lead-delay skip in ensureControlNotice only applies when this is true —
 // if hook installation ever fails (hook quota, locked-down session, ...) we
 // fall back to the old always-pause-on-session-start behavior rather than
 // silently disabling the safety warning.
 var userWatcherOK atomic.Bool
 
-var userWatchOnce sync.Once
+// Hook lifetime state, guarded by watchMu.
+var (
+	watchMu       sync.Mutex
+	watchThreadID uint32      // OS thread pumping the hooks; 0 = not installed
+	watchPins     int         // recordings holding the hooks regardless of idle
+	watchLastUse  time.Time   // last acquire; idle timeout counts from here
+	watchTimer    *time.Timer // pending idle check, nil when none
+)
 
-// installUserInputWatcher lazily installs the low-level hooks on a dedicated,
-// OS-thread-locked goroutine with its own message pump (required for
-// WH_*_LL hooks to receive callbacks). Safe to call repeatedly — only the
-// first call does anything. A package var so tests can stub it out and avoid
-// installing a real global hook.
+// installUserInputWatcher makes sure the low-level hooks are installed and
+// restarts the idle countdown. Called by every control op (beginSyntheticInput);
+// cheap when the hooks are already up. A package var so tests can stub it out
+// and avoid installing a real global hook.
 var installUserInputWatcher = func() {
-	userWatchOnce.Do(func() {
-		go runUserInputWatcher()
-	})
+	watchMu.Lock()
+	defer watchMu.Unlock()
+	watchLastUse = time.Now()
+	ensureWatcherLocked()
 }
 
-func runUserInputWatcher() {
+// pinUserInputWatcher installs the hooks and keeps them installed until the
+// returned release func is called, however long that takes (a recording).
+func pinUserInputWatcher() (release func()) {
+	watchMu.Lock()
+	watchPins++
+	watchLastUse = time.Now()
+	ensureWatcherLocked()
+	watchMu.Unlock()
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			watchMu.Lock()
+			watchPins--
+			watchLastUse = time.Now()
+			scheduleIdleCheckLocked(userWatchIdleTimeout)
+			watchMu.Unlock()
+		})
+	}
+}
+
+// ensureWatcherLocked starts the hook thread if it is not running and arms the
+// idle check. Waits (bounded) for the hooks to be installed so the caller's
+// very next userWatcherOK / hasObservedRealInput check sees the real state.
+func ensureWatcherLocked() {
+	if watchThreadID == 0 {
+		seedRealInputFromLastInputInfo()
+		ready := make(chan uint32, 1)
+		go runUserInputWatcher(ready)
+		select {
+		case tid := <-ready:
+			watchThreadID = tid // 0 if both hooks failed
+		case <-time.After(time.Second):
+			// Too slow to report: don't leave an untracked hook behind.
+			go func() {
+				if tid := <-ready; tid != 0 {
+					procPostThreadMessageW.Call(uintptr(tid), wmQuitWatch, 0, 0)
+					watchMu.Lock()
+					if watchThreadID == 0 {
+						userWatcherOK.Store(false)
+					}
+					watchMu.Unlock()
+				}
+			}()
+		}
+	}
+	scheduleIdleCheckLocked(userWatchIdleTimeout)
+}
+
+func scheduleIdleCheckLocked(after time.Duration) {
+	if watchThreadID == 0 {
+		return
+	}
+	if watchTimer != nil {
+		watchTimer.Stop()
+	}
+	watchTimer = time.AfterFunc(after, idleCheck)
+}
+
+// idleCheck removes the hooks once nothing has needed them for
+// userWatchIdleTimeout and no recording holds them.
+func idleCheck() {
+	watchMu.Lock()
+	defer watchMu.Unlock()
+	watchTimer = nil
+	if watchThreadID == 0 || watchPins > 0 {
+		return
+	}
+	if left := userWatchIdleTimeout - time.Since(watchLastUse); left > 0 {
+		scheduleIdleCheckLocked(left)
+		return
+	}
+	stopWatcherLocked()
+}
+
+// stopWatcherLocked asks the hook thread to quit; its deferred cleanup
+// unhooks. lastRealUserInputNano is kept: it is still the last real input we
+// saw, and seedRealInputFromLastInputInfo fills in anything newer on re-install.
+func stopWatcherLocked() {
+	if watchThreadID == 0 {
+		return
+	}
+	procPostThreadMessageW.Call(uintptr(watchThreadID), wmQuitWatch, 0, 0)
+	watchThreadID = 0
+	userWatcherOK.Store(false)
+}
+
+// seedRealInputFromLastInputInfo recovers real user input that happened while
+// the hooks were not installed. GetLastInputInfo reports the latest input of
+// any kind, including our own SendInput, so it only counts as the user's when
+// it is clearly later than our last synthetic input.
+func seedRealInputFromLastInputInfo() {
+	if procGetLastInputInfoW.Find() != nil || procGetTickCountW.Find() != nil {
+		return
+	}
+	li := struct{ cbSize, dwTime uint32 }{cbSize: 8}
+	if r, _, _ := procGetLastInputInfoW.Call(uintptr(unsafe.Pointer(&li))); r == 0 {
+		return
+	}
+	now, _, _ := procGetTickCountW.Call()
+	ago := time.Duration(uint32(now)-li.dwTime) * time.Millisecond // wrap-safe
+	at := time.Now().Add(-ago).UnixNano()
+	const ownInputSlack = int64(200 * time.Millisecond)
+	if syn := lastSyntheticInput.Load(); syn != 0 && at <= syn+ownInputSlack {
+		return // the latest input was (probably) ours
+	}
+	if at > lastRealUserInputNano.Load() {
+		lastRealUserInputNano.Store(at)
+	}
+}
+
+// runUserInputWatcher installs the hooks on a dedicated, OS-thread-locked
+// goroutine with its own message pump (WH_*_LL hooks are delivered only to the
+// installing thread, and only while it pumps). Reports the thread id on ready
+// (0 if no hook could be installed) and exits when stopWatcherLocked posts
+// WM_QUIT.
+func runUserInputWatcher(ready chan<- uint32) {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 
@@ -110,9 +257,9 @@ func runUserInputWatcher() {
 		0, 0,
 	)
 	if mouseHook == 0 && kbdHook == 0 {
-		return // both failed; nothing to pump, userWatcherOK stays false
+		ready <- 0 // both failed; nothing to pump, userWatcherOK stays false
+		return
 	}
-	userWatcherOK.Store(true)
 	defer func() {
 		if mouseHook != 0 {
 			procUnhookWindowsHookEx.Call(mouseHook)
@@ -121,10 +268,12 @@ func runUserInputWatcher() {
 			procUnhookWindowsHookEx.Call(kbdHook)
 		}
 	}()
+	tid, _, _ := procGetCurrentThreadID.Call()
+	userWatcherOK.Store(true)
+	ready <- uint32(tid)
 
-	// WH_*_LL hooks are only delivered on the thread that installed them, and
-	// only while it pumps messages — reuses the same GetMessage/Translate/
-	// Dispatch triplet as the notice overlay's message loop.
+	// Reuses the same GetMessage/Translate/Dispatch triplet as the notice
+	// overlay's message loop. GetMessage returns 0 on WM_QUIT.
 	var msg msgStruct
 	for {
 		r, _, _ := procGetMessageN.Call(uintptr(unsafe.Pointer(&msg)), 0, 0, 0)
